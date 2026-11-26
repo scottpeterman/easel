@@ -7,6 +7,7 @@
 #include <QCheckBox>
 #include <QDockWidget>
 #include <QLabel>
+#include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTabBar>
@@ -26,7 +27,19 @@ const QSize kSmallScreen(1221, 718);
 // The widest the window may insist on being, whatever tool is active.
 const int kNarrowest = 900;
 
-void showAt(MainWindow &w, QSize size)
+// Whether the screen leaves room for a window this size. Hosted macOS
+// runners have a display only 1024 pixels wide, which can't hold the small-screen size
+// these tests are about; there they skip rather than measure a cramped window.
+bool screenHolds(QSize size)
+{
+    const QScreen *screen = QGuiApplication::primaryScreen();
+    if (!screen)
+        return false;
+    const QSize avail = screen->availableGeometry().size();
+    return size.width() <= avail.width() && size.height() <= avail.height();
+}
+
+void showAtImpl(MainWindow &w, QSize size)
 {
     w.resize(size);
     w.show();
@@ -35,6 +48,14 @@ void showAt(MainWindow &w, QSize size)
     QTest::qWait(50); // docks animate into place
     QCoreApplication::processEvents();
 }
+
+// A macro so the skip leaves the test function itself, not just the helper.
+#define showAt(w, size)                                                                    \
+    do {                                                                                   \
+        if (!screenHolds(size))                                                            \
+            QSKIP("The screen is smaller than this layout test needs (headless runner)."); \
+        showAtImpl(w, size);                                                               \
+    } while (false)
 
 // Text the widget would need more room than it has to show in full. Hints
 // made to be cut short (they ignore their own width) don't count.

@@ -13,6 +13,7 @@
 #include <QTest>
 #include <QToolBar>
 #include <QToolButton>
+#include <QScreen>
 
 using namespace easeletch;
 
@@ -252,6 +253,11 @@ private slots:
 
     void closingFromPaperOnlyKeepsTheWorkingLayout()
     {
+        // The saved size is only meaningful if the screen could hold it
+        // (hosted macOS runners have a display only 1024 pixels wide).
+        if (const QScreen *screen = QGuiApplication::primaryScreen();
+            !screen || screen->availableGeometry().width() < 1221 || screen->availableGeometry().height() < 718)
+            QSKIP("The screen is smaller than the working layout this test saves (headless runner).");
         QSize size;
         QHash<QString, QRect> docks;
         {
