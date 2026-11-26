@@ -65,6 +65,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QUrl>
+#include <QWindow>
 #include <QUuid>
 
 #include <algorithm>
@@ -216,6 +217,11 @@ MainWindow::MainWindow(QWidget *parent)
 
     createDocks();
     createToolBars();
+#ifdef Q_OS_ANDROID
+    // Keep the menus in the window. As a native menu they go to Android's
+    // action bar overflow, which also costs a strip of height.
+    menuBar()->setNativeMenuBar(false);
+#endif
     createActions();
     createStripUndo();
     createStatusBar();
@@ -835,6 +841,18 @@ void MainWindow::createDocks()
 void MainWindow::showEvent(QShowEvent *event)
 {
     QMainWindow::showEvent(event);
+#ifdef Q_OS_ANDROID
+    // Android draws apps edge to edge: the window starts under the status bar
+    // (and the action bar, if shown). Qt reports those as safe-area margins;
+    // apply them to the main window's contents so its layout keeps clear.
+    if (!m_safeAreaHooked && windowHandle()) {
+        m_safeAreaHooked = true;
+        setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea, false); // margins set here, once
+        connect(windowHandle(), &QWindow::safeAreaMarginsChanged, this,
+                [this](QMargins margins) { setContentsMargins(margins); });
+        setContentsMargins(windowHandle()->safeAreaMargins());
+    }
+#endif
     if (m_docksBalanced || m_layoutRestored)
         return;
     m_docksBalanced = true;

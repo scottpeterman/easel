@@ -616,6 +616,7 @@ private:
     QDockWidget *m_colorDock = nullptr;
     bool m_layoutRestored = false;
     bool m_paperOnly = false;
+    bool m_safeAreaHooked = false; // Android: safe-area margins applied
     QAction *m_paperOnlyAct = nullptr;
     QWidget *m_paperStrip = nullptr;
     QToolButton *m_stripBrush = nullptr;
