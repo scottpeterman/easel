@@ -50,7 +50,7 @@ jobs:
             os: windows-2022
             qt_arch: win64_msvc2022_64
           - name: macOS universal
-            os: macos-14
+            os: macos-15
             qt_arch: clang_64
             osx_arch: arm64;x86_64
 
