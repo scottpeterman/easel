@@ -64,6 +64,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QUrl>
 #include <QUuid>
 
 #include <algorithm>
@@ -91,8 +92,33 @@ QString openFilter()
         .arg(native, images.join(QLatin1Char(' ')));
 }
 
+// Android content:// URIs from the file picker are opaque handles, not paths.
+bool isContentUri(const QString &path)
+{
+    return path.startsWith(QLatin1String("content:"), Qt::CaseInsensitive);
+}
+
+// Name to show for a path. A document URI ends in a percent-encoded path such
+// as primary%3ADocuments%2Fart.easeletch; show just art.easeletch.
+QString displayName(const QString &path)
+{
+    if (!isContentUri(path))
+        return QFileInfo(path).fileName();
+    const QString decoded = QUrl::fromPercentEncoding(path.toUtf8());
+    const QString name = decoded.section(QLatin1Char('/'), -1).section(QLatin1Char(':'), -1);
+    return name.isEmpty() ? decoded : name;
+}
+
+// Path to remember for saving back. QFileInfo would treat a URI as relative.
+QString storedPath(const QString &path)
+{
+    return isContentUri(path) ? path : QFileInfo(path).absoluteFilePath();
+}
+
 QString withSuffix(const QString &path, const QString &suffix)
 {
+    if (isContentUri(path))
+        return path; // the picker already named the file; appending breaks the URI
     return QFileInfo(path).suffix().isEmpty() ? path + QLatin1Char('.') + suffix : path;
 }
 
@@ -2090,7 +2116,7 @@ bool MainWindow::exportSelectionTo(const QString &path)
                              tr("Could not export %1:\n%2").arg(QDir::toNativeSeparators(path), error));
         return false;
     }
-    statusBar()->showMessage(tr("Exported %1").arg(QFileInfo(path).fileName()), 4000);
+    statusBar()->showMessage(tr("Exported %1").arg(displayName(path)), 4000);
     return true;
 }
 
@@ -2106,7 +2132,8 @@ void MainWindow::showExportSelectionDialog()
     if (path.isEmpty())
         return;
     path = withSuffix(path, QStringLiteral("png"));
-    m_lastDir = QFileInfo(path).absolutePath();
+    if (!isContentUri(path))
+        m_lastDir = QFileInfo(path).absolutePath();
     exportSelectionTo(path);
 }
 
@@ -2736,7 +2763,7 @@ void MainWindow::openDocument(const QString &path)
     // Decoding, tile import and the zoom pyramid all run on a worker thread;
     // the window stays responsive. Opening again supersedes an earlier load.
     const quint64 generation = ++m_openGeneration;
-    statusBar()->showMessage(tr("Opening %1…").arg(QFileInfo(path).fileName()));
+    statusBar()->showMessage(tr("Opening %1…").arg(displayName(path)));
     if (!m_busy) {
         QApplication::setOverrideCursor(Qt::BusyCursor);
         m_busy = true;
@@ -2774,10 +2801,11 @@ void MainWindow::finishOpen(const QString &path, quint64 generation, easeletch::
     }
 
     const QFileInfo info(path);
-    m_lastDir = info.absolutePath();
+    if (!isContentUri(path))
+        m_lastDir = info.absolutePath();
     // Only an .easeletch file is saved back to; an opened image gets Save As.
-    setDocument(std::move(doc.stack), info.fileName(), tr("Open %1").arg(info.fileName()),
-                std::move(doc.pyramid), doc.native ? info.absoluteFilePath() : QString(), std::move(doc.pages),
+    setDocument(std::move(doc.stack), displayName(path), tr("Open %1").arg(displayName(path)),
+                std::move(doc.pyramid), doc.native ? storedPath(path) : QString(), std::move(doc.pages),
                 doc.activePage);
     emit documentOpened(path, true);
 }
@@ -2838,7 +2866,8 @@ bool MainWindow::saveDocumentTo(const QString &path, bool wait)
         state.pages.append({m_pages[i].id, current ? m_history.stateId() : m_pages[i].history.stateId()});
     }
     const int activePage = m_page;
-    m_lastDir = QFileInfo(path).absolutePath();
+    if (!isContentUri(path))
+        m_lastDir = QFileInfo(path).absolutePath();
 
     if (wait) {
         QApplication::setOverrideCursor(Qt::BusyCursor);
@@ -2849,7 +2878,7 @@ bool MainWindow::saveDocumentTo(const QString &path, bool wait)
         return error.isEmpty();
     }
 
-    statusBar()->showMessage(tr("Saving %1…").arg(QFileInfo(path).fileName()));
+    statusBar()->showMessage(tr("Saving %1…").arg(displayName(path)));
     ++m_pendingJobs;
     QPointer<MainWindow> self(this);
     auto shared = std::make_shared<QList<easeletch::DocumentPage>>(std::move(pages));
@@ -2869,7 +2898,7 @@ bool MainWindow::saveDocumentTo(const QString &path, bool wait)
 void MainWindow::finishSave(const QString &path, const SavedState &state, const QString &error)
 {
     --m_pendingJobs;
-    const QString name = QFileInfo(path).fileName();
+    const QString name = displayName(path);
     if (!error.isEmpty()) {
         statusBar()->clearMessage();
         QMessageBox::warning(this, tr("Save"),
@@ -2879,7 +2908,7 @@ void MainWindow::finishSave(const QString &path, const SavedState &state, const 
     }
     // A different document may be open by now; only mark this one clean.
     if (state.docGeneration == m_docGeneration) {
-        m_path = QFileInfo(path).absoluteFilePath();
+        m_path = storedPath(path);
         m_name = name;
         // Later strokes, and pages added or changed since, still count as unsaved.
         m_cleanRevision = state.pagesRevision;
@@ -3104,9 +3133,10 @@ void MainWindow::showExportDialog()
                            : selected.contains(QLatin1String("webp")) ? QStringLiteral("webp")
                                                                      : QStringLiteral("png");
     path = withSuffix(path, suffix);
-    m_lastDir = QFileInfo(path).absolutePath();
+    if (!isContentUri(path))
+        m_lastDir = QFileInfo(path).absolutePath();
 
-    statusBar()->showMessage(tr("Exporting %1…").arg(QFileInfo(path).fileName()));
+    statusBar()->showMessage(tr("Exporting %1…").arg(displayName(path)));
     ++m_pendingJobs;
     QPointer<MainWindow> self(this);
     syncComposite();
@@ -3121,7 +3151,7 @@ void MainWindow::showExportDialog()
                     return;
                 --self->m_pendingJobs;
                 if (error.isEmpty()) {
-                    self->statusBar()->showMessage(tr("Exported %1").arg(QFileInfo(path).fileName()), 4000);
+                    self->statusBar()->showMessage(tr("Exported %1").arg(displayName(path)), 4000);
                 } else {
                     self->statusBar()->clearMessage();
                     QMessageBox::warning(self, tr("Export"),

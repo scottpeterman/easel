@@ -11,6 +11,8 @@
 #include <QPainter>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QStandardPaths>
+#include <QUrl>
 #include <QRandomGenerator>
 #include <QThread>
 #include <QtEndian>
@@ -316,6 +318,57 @@ bool isTransientRenameError(const std::error_code &ec)
     return false;
 }
 
+// Android's file picker hands back content:// URIs. They can be opened and
+// written through QFile, but there is no sibling file to write first and no
+// rename onto them, so saves go to the app's cache and are then copied in.
+bool isContentUri(const QString &path)
+{
+#ifdef Q_OS_ANDROID
+    return path.startsWith(QLatin1String("content:"), Qt::CaseInsensitive);
+#else
+    Q_UNUSED(path);
+    return false;
+#endif
+}
+
+// Suffix of the picked name. Document URIs end in a percent-encoded path such
+// as primary%3ADocuments%2Fart.png, so decode before asking for the suffix.
+QString contentUriSuffix(const QString &uri)
+{
+    const QString decoded = QUrl::fromPercentEncoding(uri.toUtf8());
+    return QFileInfo(decoded.section(QLatin1Char('/'), -1)).suffix().toLower();
+}
+
+QString stagingPath(const QString &suffix)
+{
+    QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    if (dir.isEmpty())
+        dir = QDir::tempPath();
+    QDir().mkpath(dir);
+    return QDir(dir).filePath(QStringLiteral("save-%1.%2")
+                                  .arg(QRandomGenerator::global()->generate64(), 0, 16)
+                                  .arg(suffix));
+}
+
+QString copyIntoContentUri(const QString &from, const QString &to)
+{
+    QFile src(from);
+    if (!src.open(QIODevice::ReadOnly))
+        return src.errorString();
+    QFile dst(to);
+    if (!dst.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return dst.errorString();
+    while (!src.atEnd()) {
+        const QByteArray chunk = src.read(1 << 20);
+        if (chunk.isEmpty() || dst.write(chunk) != chunk.size())
+            return dst.errorString();
+    }
+    dst.close();
+    src.close();
+    src.remove();
+    return {};
+}
+
 } // namespace
 
 bool isNativeDocument(const QString &path)
@@ -483,6 +536,17 @@ QString saveNativeDocument(const QString &path, QList<DocumentPage> pages, int a
 {
     if (pages.isEmpty())
         return QObject::tr("The document has no pages.");
+    if (isContentUri(path)) {
+        const QString staged = stagingPath(QStringLiteral("easeletch"));
+        if (const QString error = saveNativeDocument(staged, std::move(pages), activePage);
+            !error.isEmpty()) {
+            QFile::remove(staged);
+            return error;
+        }
+        const QString error = copyIntoContentUri(staged, path);
+        QFile::remove(staged);
+        return error;
+    }
     activePage = std::clamp(activePage, 0, int(pages.size()) - 1);
     const bool paged = pages.size() > 1;
     // Write next to the target, then rename over it: the old file is replaced
@@ -654,6 +718,20 @@ QString exportImage(const QString &path, const TileStore &store, const QSize &si
 
 QString writeImageFile(const QString &path, QImage image, int quality)
 {
+    if (isContentUri(path)) {
+        QString suffix = contentUriSuffix(path);
+        if (suffix.isEmpty())
+            suffix = QStringLiteral("png"); // provider hid the name; PNG is lossless
+        const QString staged = stagingPath(suffix);
+        if (const QString error = writeImageFile(staged, std::move(image), quality);
+            !error.isEmpty()) {
+            QFile::remove(staged);
+            return error;
+        }
+        const QString error = copyIntoContentUri(staged, path);
+        QFile::remove(staged);
+        return error;
+    }
     const QByteArray format = QFileInfo(path).suffix().toLower().toLatin1();
     const bool hasAlpha = format == "png" || format == "webp" || format == "tif" || format == "tiff";
     if (!hasAlpha) {

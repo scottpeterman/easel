@@ -51,6 +51,10 @@ target_compile_definitions(easeletch_ui PUBLIC EASELETCH_VERSION="${PROJECT_VERS
 # Compiled to .qsb packs (SPIR-V, GLSL, HLSL, MSL) at build time; loaded from :/shaders/.
 qt_add_shaders(easeletch_ui "easeletch_shaders"
     PREFIX "/"
+    # 300 es for Android/GLES 3; the rest match qt_add_shaders' defaults.
+    GLSL "300 es,100 es,120,150"
+    HLSL 50
+    MSL 12
     FILES
         shaders/tiles.vert
         shaders/tiles.frag

@@ -20,10 +20,24 @@ if(APPLE)
     set_target_properties(easeletch PROPERTIES OUTPUT_NAME "Easeletch")
 endif()
 
-install(TARGETS easeletch
-    BUNDLE DESTINATION .
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-)
+if(ANDROID)
+    # versionCode must rise with every release: 0.15.4 -> 1504.
+    math(EXPR EASELETCH_VERSION_CODE
+        "${PROJECT_VERSION_MAJOR} * 10000 + ${PROJECT_VERSION_MINOR} * 100 + ${PROJECT_VERSION_PATCH}")
+    set_target_properties(easeletch PROPERTIES
+        QT_ANDROID_PACKAGE_NAME "io.github.scottpeterman.easeletch"
+        QT_ANDROID_APP_NAME "Easeletch"
+        QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
+        QT_ANDROID_VERSION_CODE "${EASELETCH_VERSION_CODE}"
+        QT_ANDROID_PACKAGE_SOURCE_DIR "${PROJECT_SOURCE_DIR}/packaging/android"
+        QT_ANDROID_APP_ICON "@mipmap/ic_launcher"
+    )
+else()
+    install(TARGETS easeletch
+        BUNDLE DESTINATION .
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    )
+endif()
 
 if(WIN32 OR APPLE)
     # windeployqt / macdeployqt run at install time. Requires Qt 6.5+.
@@ -41,7 +55,7 @@ if(WIN32)
     include(InstallRequiredSystemLibraries)
 endif()
 
-if(UNIX AND NOT APPLE)
+if(UNIX AND NOT APPLE AND NOT ANDROID)
     install(FILES ${PROJECT_SOURCE_DIR}/packaging/linux/easeletch.desktop
         DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
     install(FILES icons/easeletch.png
